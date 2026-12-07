@@ -383,6 +383,9 @@ function Get-SentinelCriticalFileNames {
         "Invoke-SentinelResponse.ps1",
         "ResponseWorker.ps1",
         "Watcher.ps1",
+        "WatcherLogging.ps1",
+        "WatcherPersistence.ps1",
+        "WatcherDefender.ps1",
         "Check-SentinelLocal.ps1",
         "Show-SentinelStatus.ps1",
         "Export-SentinelAudit.ps1",
@@ -415,7 +418,7 @@ function Get-SentinelSourcePath {
     # Installed and distribution packages retain their flat file layout.
     $flat=Join-Path $Root $Name
     if(Test-Path -LiteralPath $flat -PathType Leaf) { return [IO.Path]::GetFullPath($flat) }
-    $runtime=@('DetectionSafety.ps1','TaskIntegrity.ps1','Common.ps1','LogIntegrity.ps1','EventMonitoring.ps1','ResponseExecution.ps1','OperationalSafety.ps1','Deployment.ps1','PackageTrust.ps1','PolicyManagement.ps1','DefenderHealth.ps1','Response.ps1','ResponseWorker.ps1','Watcher.ps1','IntegrityMonitor.ps1','Invoke-SentinelResponse.ps1','Status.ps1','SysmonMonitoring.ps1')
+    $runtime=@('DetectionSafety.ps1','TaskIntegrity.ps1','Common.ps1','LogIntegrity.ps1','EventMonitoring.ps1','ResponseExecution.ps1','OperationalSafety.ps1','Deployment.ps1','PackageTrust.ps1','PolicyManagement.ps1','DefenderHealth.ps1','Response.ps1','ResponseWorker.ps1','Watcher.ps1','WatcherLogging.ps1','WatcherPersistence.ps1','WatcherDefender.ps1','IntegrityMonitor.ps1','Invoke-SentinelResponse.ps1','Status.ps1','SysmonMonitoring.ps1')
     $relative=if($Name -in @('sentinel_engine.dll','sentinel-engine.json','NATIVE-NOTICES.txt')) { 'native\bin\'+$Name }
         elseif($Name -eq 'NativeEngine.ps1') { 'src\'+$Name }
         elseif($Name -eq 'Config.json') { 'config\Config.json' }

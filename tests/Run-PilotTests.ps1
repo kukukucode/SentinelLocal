@@ -172,6 +172,53 @@ Test 'Corrupt rollback backup cannot partially overwrite installation' {
     try { Restore-SentinelDeploymentBackup $root $backup | Out-Null } catch {$failed=$true}
     Assert ($failed -and (Get-FileHash (Join-Path $root 'Common.ps1')).Hash -eq $hash) 'Corrupt backup partially restored'
 }
+Test 'Backup from an older file set restores and keeps newer modules' {
+    $root=Fixture 'legacy-rollback' -Baseline;$backup=Join-Path $root 'backups\probe'
+    New-SentinelDeploymentBackup $root $backup @{}
+    $splitFiles=@('WatcherLogging.ps1','WatcherPersistence.ps1','WatcherDefender.ps1')
+    $keptHashes=@{};foreach($name in $splitFiles) { $keptHashes[$name]=(Get-FileHash (Join-Path $root $name)).Hash }
+    # Simulate a backup written before the Watcher split: the split modules are
+    # absent from its manifest and from its payload.
+    $manifestPath=Join-Path $backup 'deployment.json';$legacy=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $legacy.Files=@($legacy.Files | Where-Object { $_.Name -notin $splitFiles })
+    Write-SentinelAtomicJson $manifestPath $legacy
+    foreach($name in $splitFiles) { Remove-Item -LiteralPath (Join-Path $backup $name) -Force }
+    $oldCommonHash=(Get-FileHash (Join-Path $root 'Common.ps1')).Hash
+    Set-Content -LiteralPath (Join-Path $root 'Common.ps1') -Value '# changed after backup'
+    [void](Restore-SentinelDeploymentBackup $root $backup)
+    Assert ((Get-FileHash (Join-Path $root 'Common.ps1')).Hash -eq $oldCommonHash) 'Legacy backup was not restored'
+    foreach($name in $splitFiles) { Assert ((Get-FileHash (Join-Path $root $name)).Hash -eq $keptHashes[$name]) ('Newer module was removed or replaced: '+$name) }
+    [void](Read-SentinelBaseline $root)
+}
+Test 'Backup missing a required module is refused before any changes' {
+    $root=Fixture 'missing-module-rollback' -Baseline;$backup=Join-Path $root 'backups\probe'
+    New-SentinelDeploymentBackup $root $backup @{}
+    $manifestPath=Join-Path $backup 'deployment.json';$manifest=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $manifest.Files=@($manifest.Files | Where-Object { $_.Name -ne 'Response.ps1' })
+    Write-SentinelAtomicJson $manifestPath $manifest
+    Set-Content -LiteralPath (Join-Path $root 'Common.ps1') -Value '# changed after backup'
+    $hash=(Get-FileHash -LiteralPath (Join-Path $root 'Common.ps1')).Hash
+    $failed=$false
+    try { Restore-SentinelDeploymentBackup $root $backup | Out-Null } catch { $failed=$true }
+    Assert ($failed -and (Get-FileHash -LiteralPath (Join-Path $root 'Common.ps1')).Hash -eq $hash) 'Incomplete backup partially restored'
+}
+Test 'Backup listing an unknown file is refused without changes' {
+    $root=Fixture 'unknown-rollback';$backup=Join-Path $root 'backups\probe';New-SentinelDeploymentBackup $root $backup @{}
+    $manifestPath=Join-Path $backup 'deployment.json';$manifest=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $manifest.Files=@($manifest.Files)+[pscustomobject]@{Name='UnknownModule.ps1';Existed=$false;SHA256=''}
+    Write-SentinelAtomicJson $manifestPath $manifest
+    $hash=(Get-FileHash (Join-Path $root 'Common.ps1')).Hash;$failed=$false
+    try { Restore-SentinelDeploymentBackup $root $backup | Out-Null } catch {$failed=$true}
+    Assert ($failed -and (Get-FileHash (Join-Path $root 'Common.ps1')).Hash -eq $hash) 'Unknown backup entry was accepted'
+}
+Test 'Backup without an integrity baseline entry is refused' {
+    $root=Fixture 'no-baseline-rollback' -Baseline;$backup=Join-Path $root 'backups\probe';New-SentinelDeploymentBackup $root $backup @{}
+    $manifestPath=Join-Path $backup 'deployment.json';$manifest=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $manifest.Files=@($manifest.Files | Where-Object { $_.Name -ne 'state\integrity-baseline.json' })
+    Write-SentinelAtomicJson $manifestPath $manifest
+    $failed=$false;try { Restore-SentinelDeploymentBackup $root $backup | Out-Null } catch {$failed=$true}
+    Assert $failed 'Backup without baseline entry was accepted'
+}
 Test 'Successful policy change updates only the configuration baseline' {
     $root=Fixture 'policy' -Baseline;$config=Config $root;$config.PollSeconds=3
     $before=Get-Content -LiteralPath (Join-Path $root 'state\integrity-baseline.json') -Raw | ConvertFrom-Json

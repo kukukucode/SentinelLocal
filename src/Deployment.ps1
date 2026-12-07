@@ -30,14 +30,24 @@ function Restore-SentinelDeploymentBackup {
     param([string]$Root,[string]$BackupRoot)
     $manifest=Get-Content -LiteralPath (Join-Path $BackupRoot 'deployment.json') -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
     if($manifest.Schema -ne 1) { throw 'Unsupported deployment backup.' }
+    # Accept the complete current file set or the complete pre-Watcher-split set.
+    # Do not accept arbitrary subsets: missing files must not silently become a
+    # partial restore. Unknown names, duplicates and bad hashes remain fatal.
     $expected=@((Get-SentinelPackageFiles)+@('state\integrity-baseline.json'))
-    if(@($manifest.Files).Count -ne $expected.Count) { throw 'Incomplete deployment backup.' }
+    $splitFiles=@('WatcherLogging.ps1','WatcherPersistence.ps1','WatcherDefender.ps1')
+    $legacy=@($expected | Where-Object { $_ -notin $splitFiles })
     $seen=@{}
     foreach($entry in $manifest.Files) {
         [void](Get-SentinelDeploymentPath $Root $entry.Name)
         if($seen.ContainsKey([string]$entry.Name)) { throw 'Duplicate backup file.' }
         $seen[[string]$entry.Name]=$true
         if($entry.Existed -and (Get-FileHash -LiteralPath (Join-Path $BackupRoot $entry.Name) -Algorithm SHA256 -ErrorAction Stop).Hash -ne $entry.SHA256) { throw 'Backup hash verification failed; refusing partial restore.' }
+    }
+    $missing=@($expected | Where-Object { -not $seen.ContainsKey($_) })
+    if($missing.Count -ne 0) {
+        # Only the exact known older set is allowed. Unknown entries were
+        # rejected above, and every name in this set must be present.
+        if($seen.Count -ne $legacy.Count -or @($legacy | Where-Object { -not $seen.ContainsKey($_) }).Count -ne 0) { throw 'Incomplete deployment backup.' }
     }
     foreach($entry in $manifest.Files) {
         $path=Get-SentinelDeploymentPath $Root $entry.Name
