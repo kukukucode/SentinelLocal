@@ -30,13 +30,12 @@ function Restore-SentinelDeploymentBackup {
     param([string]$Root,[string]$BackupRoot)
     $manifest=Get-Content -LiteralPath (Join-Path $BackupRoot 'deployment.json') -Raw -Encoding UTF8 | ConvertFrom-Json -ErrorAction Stop
     if($manifest.Schema -ne 1) { throw 'Unsupported deployment backup.' }
-    # Validation is set-based so backups written by older versions remain restorable:
-    # every listed name must belong to the current deployment set (unknown names and
-    # path escapes are rejected by Get-SentinelDeploymentPath), duplicates are refused,
-    # and every listed file must match its recorded hash before anything is changed.
-    # Files the backup predates (absent from the manifest, e.g. modules added by a
-    # later split) are left untouched below, while entries recorded as not existing
-    # at backup time are still removed.
+    # Accept the complete current file set or the complete pre-Watcher-split set.
+    # Do not accept arbitrary subsets: missing files must not silently become a
+    # partial restore. Unknown names, duplicates and bad hashes remain fatal.
+    $expected=@((Get-SentinelPackageFiles)+@('state\integrity-baseline.json'))
+    $splitFiles=@('WatcherLogging.ps1','WatcherPersistence.ps1','WatcherDefender.ps1')
+    $legacy=@($expected | Where-Object { $_ -notin $splitFiles })
     $seen=@{}
     foreach($entry in $manifest.Files) {
         [void](Get-SentinelDeploymentPath $Root $entry.Name)
@@ -44,7 +43,12 @@ function Restore-SentinelDeploymentBackup {
         $seen[[string]$entry.Name]=$true
         if($entry.Existed -and (Get-FileHash -LiteralPath (Join-Path $BackupRoot $entry.Name) -Algorithm SHA256 -ErrorAction Stop).Hash -ne $entry.SHA256) { throw 'Backup hash verification failed; refusing partial restore.' }
     }
-    if(-not $seen.ContainsKey('state\integrity-baseline.json')) { throw 'Incomplete deployment backup.' }
+    $missing=@($expected | Where-Object { -not $seen.ContainsKey($_) })
+    if($missing.Count -ne 0) {
+        # Only the exact known older set is allowed. Unknown entries were
+        # rejected above, and every name in this set must be present.
+        if($seen.Count -ne $legacy.Count -or @($legacy | Where-Object { -not $seen.ContainsKey($_) }).Count -ne 0) { throw 'Incomplete deployment backup.' }
+    }
     foreach($entry in $manifest.Files) {
         $path=Get-SentinelDeploymentPath $Root $entry.Name
         if($entry.Existed) {

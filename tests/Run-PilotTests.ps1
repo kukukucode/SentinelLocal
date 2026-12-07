@@ -190,6 +190,18 @@ Test 'Backup from an older file set restores and keeps newer modules' {
     foreach($name in $splitFiles) { Assert ((Get-FileHash (Join-Path $root $name)).Hash -eq $keptHashes[$name]) ('Newer module was removed or replaced: '+$name) }
     [void](Read-SentinelBaseline $root)
 }
+Test 'Backup missing a required module is refused before any changes' {
+    $root=Fixture 'missing-module-rollback' -Baseline;$backup=Join-Path $root 'backups\probe'
+    New-SentinelDeploymentBackup $root $backup @{}
+    $manifestPath=Join-Path $backup 'deployment.json';$manifest=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $manifest.Files=@($manifest.Files | Where-Object { $_.Name -ne 'Response.ps1' })
+    Write-SentinelAtomicJson $manifestPath $manifest
+    Set-Content -LiteralPath (Join-Path $root 'Common.ps1') -Value '# changed after backup'
+    $hash=(Get-FileHash -LiteralPath (Join-Path $root 'Common.ps1')).Hash
+    $failed=$false
+    try { Restore-SentinelDeploymentBackup $root $backup | Out-Null } catch { $failed=$true }
+    Assert ($failed -and (Get-FileHash -LiteralPath (Join-Path $root 'Common.ps1')).Hash -eq $hash) 'Incomplete backup partially restored'
+}
 Test 'Backup listing an unknown file is refused without changes' {
     $root=Fixture 'unknown-rollback';$backup=Join-Path $root 'backups\probe';New-SentinelDeploymentBackup $root $backup @{}
     $manifestPath=Join-Path $backup 'deployment.json';$manifest=Get-Content -LiteralPath $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
